@@ -52,7 +52,6 @@ export interface SharedFileItem {
 }
 
 export interface PendingJoinRequest {
-  viewerPeerId: string;
   viewerName: string;
   requestedAt: number;
 }
@@ -89,6 +88,7 @@ export interface LaserPointerState {
 
 export interface SessionSummary {
   sessionId: string;
+  peerName: string;
   durationSec: number;
   messageCount: number;
   fileCount: number;
@@ -128,20 +128,16 @@ export type DataMessage =
   | {
       type: 'join-request';
       payload: {
-        viewerPeerId: string;
         viewerName: string;
       };
     }
   | {
       type: 'join-accepted';
-      payload: {
-        sessionId: string;
-      };
     }
   | {
       type: 'join-rejected';
       payload: {
-        reason?: string;
+        reason: 'busy' | 'host_declined';
       };
     }
   | {
@@ -214,7 +210,4 @@ export type DataMessage =
     }
   | {
       type: 'request-stream';
-      payload: {
-        viewerPeerId: string;
-      };
     };

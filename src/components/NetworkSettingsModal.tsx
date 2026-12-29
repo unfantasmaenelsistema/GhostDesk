@@ -218,7 +218,9 @@ export function NetworkSettingsModal({
                   </label>
                   <input
                     id="turn-credential"
-                    type="password"
+                    type="text"
+                    spellCheck={false}
+                    style={{ WebkitTextSecurity: 'disc' } as React.CSSProperties}
                     value={credential}
                     onChange={(e) => {
                       setCredential(e.target.value);
@@ -227,7 +229,7 @@ export function NetworkSettingsModal({
                     }}
                     disabled={!enabled}
                     placeholder="••••••••"
-                    autoComplete="new-password"
+                    autoComplete="off"
                     className="w-full rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-600 focus:border-cyan-500 focus:outline-none disabled:cursor-not-allowed"
                   />
                 </div>

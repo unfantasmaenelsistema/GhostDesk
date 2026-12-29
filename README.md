@@ -1,17 +1,31 @@
+<div align="center">
+  <a href="https://www.unfantasmaenelsistema.com/">
+    <img src="./public/logo.png" alt="Logo de Un Fantasma en el Sistema" width="96" />
+  </a>
+
 # GhostDesk
 
-Aplicación web de **soporte remoto guiado** 100 % en el navegador (sin backend propio), escrita en español con **React**, **TypeScript**, **Tailwind CSS** y **PeerJS (WebRTC P2P)**.
+**[▶ Abrir GhostDesk](https://unfantasmaenelsistema.github.io/GhostDesk/)**
+</div>
 
-Permite compartir pantalla en tiempo real, hablar por voz, enviar comandos rápidos por chat, transferir archivos directamente entre navegadores y guiar visualmente mediante puntero láser y anotaciones temporales.
+Aplicación web de **soporte remoto guiado** que funciona en el navegador, sin instalar nada y sin backend propio. Compartes la pantalla, hablas por voz, chateas, envías archivos y te guían con puntero láser y dibujo. El técnico **ve** la pantalla, pero no puede controlar el equipo.
+
+Proyecto de [Un Fantasma en el Sistema](https://www.unfantasmaenelsistema.com/), hecho con **React**, **TypeScript**, **Tailwind CSS** y **PeerJS (WebRTC)**.
+
+![Vista del técnico con dibujo sobre la pantalla remota](./docs/screenshots/tecnico.png)
+
+| Inicio | Aprobación manual |
+| --- | --- |
+| ![Pantalla de inicio](./docs/screenshots/inicio.png) | ![Solicitud de acceso pendiente de aprobar](./docs/screenshots/aprobacion.png) |
 
 ---
 
 ## Características principales
 
 ### Modos de sesión
-- **Compartir mi pantalla (Anfitrión):** genera un código corto fácil de dictar (por ejemplo, `SOP-4829`), enlace directo de invitación (`?id=SOP-4829`) y **código QR offline** sin depender de APIs externas.
+- **Compartir mi pantalla (Anfitrión):** genera un código corto fácil de dictar (por ejemplo, `SOP-482917`), enlace directo de invitación (`?id=SOP-482917`) y **código QR offline** sin depender de APIs externas.
 - **Ver pantalla remota (Técnico / Guía):** conexión mediante código o enlace directo con nombre/alias opcional.
-- **Aprobación manual explícita:** la persona que comparte debe aceptar o rechazar manualmente la solicitud antes de exponer su pantalla o abrir el canal de datos.
+- **Aprobación manual explícita:** la persona que comparte debe aceptar o rechazar manualmente la solicitud antes de exponer su pantalla. Hasta entonces se ignora cualquier mensaje, archivo o audio, y nadie puede desplazar a quien ya está conectado.
 
 ### Control de pantalla y guía visual
 - **Pausa de privacidad:** oculta temporalmente la pantalla compartida y muestra una cortina de aviso al técnico (*«Pantalla en pausa por privacidad»*).
@@ -35,8 +49,8 @@ Permite compartir pantalla en tiempo real, hablar por voz, enviar comandos rápi
 
 ## Arquitectura y red
 
-- **100 % client-side:** toda la lógica, el chat, los archivos, las notas, el historial y los códigos QR se procesan localmente en el navegador.
-- **Señalización:** usa el servidor público por defecto de **PeerJS** con espacio de nombres propio (`guiap2p-v1-sop-XXXX`) para evitar colisiones.
+- **Sin backend propio:** la lógica, el chat, los archivos, las notas, el historial y los códigos QR se procesan localmente en el navegador.
+- **Señalización:** usa el servidor público por defecto de **PeerJS** con espacio de nombres propio (`ghostdesk-v2-sop-XXXXXX`) para evitar colisiones. Solo pone en contacto a los dos navegadores; si se cae con la sesión en marcha, la sesión sigue.
 - **Servidores STUN por defecto:**
   - `stun:stun.l.google.com:19302`
   - `stun:stun1.l.google.com:19302`
@@ -81,8 +95,7 @@ Los atajos se desactivan automáticamente cuando el foco está en un campo de te
 
 ## Requisitos previos
 
-- **Node.js** 20 o superior
-- **npm** (o pnpm / bun)
+- **[Bun](https://bun.sh/)**
 - Navegador moderno compatible con WebRTC. Para compartir pantalla (`getDisplayMedia`) se recomienda un navegador de escritorio (Chrome, Edge o Firefox).
 
 ---
@@ -91,31 +104,31 @@ Los atajos se desactivan automáticamente cuando el foco está en un campo de te
 
 ```bash
 # 1. Instalar dependencias
-npm install
+bun install
 
 # 2. Arrancar el servidor de desarrollo (puerto 3000)
-npm run dev
+bun run dev
 
 # 3. Ejecutar verificación de tipos
-npm run lint
+bun run lint
 
 # 4. Ejecutar pruebas unitarias
-npx tsx --test src/utils/*.test.ts
+bun run test
 
 # 5. Compilar para producción (genera la carpeta dist/)
-npm run build
+bun run build
 
 # 6. Previsualizar la compilación de producción
-npm run preview
+bun run preview
 ```
 
 ---
 
 ## Despliegue
 
-Al ser una aplicación SPA estática, puedes desplegar el contenido de la carpeta `dist/` en cualquier alojamiento con **HTTPS** (requisito de los navegadores para `getDisplayMedia`, `getUserMedia`, Service Workers y la instalación como PWA), por ejemplo GitHub Pages, Netlify, Vercel o Cloudflare Pages.
+Cada cambio en `main` se comprueba, se compila y se publica en GitHub Pages con [`deploy.yml`](./.github/workflows/deploy.yml). Al ser una aplicación SPA estática, puedes desplegar el contenido de la carpeta `dist/` en cualquier alojamiento con **HTTPS** (requisito de los navegadores para `getDisplayMedia`, `getUserMedia`, Service Workers y la instalación como PWA), por ejemplo GitHub Pages, Netlify, Vercel o Cloudflare Pages.
 
-- **Comando de build:** `npm run build`
+- **Comando de build:** `bun run build`
 - **Directorio de salida:** `dist`
 - **Variables de entorno:** no requiere ninguna variable de entorno para funcionar.
 
@@ -124,7 +137,7 @@ Al ser una aplicación SPA estática, puedes desplegar el contenido de la carpet
 ## Estructura del proyecto
 
 ```text
-├── public/                     # Iconos PWA (SVG, PNG y maskable)
+├── public/                     # Logo, favicon e iconos PWA
 ├── src/
 │   ├── components/
 │   │   ├── AnnotationOverlay.tsx   # Canvas sincronizado para láser y dibujo
@@ -148,6 +161,7 @@ Al ser una aplicación SPA estática, puedes desplegar el contenido de la carpet
 │   ├── utils/
 │   │   ├── annotations.ts          # Geometría, desvanecimiento, zoom y paneo
 │   │   ├── networkConfig.ts        # Validación y persistencia STUN/TURN
+│   │   ├── protocol.ts             # Validación de todo lo que llega del otro navegador
 │   │   ├── sessionHistory.ts       # Historial local y notas privadas
 │   │   ├── sessionUtils.ts         # IDs, enlaces, tamaños y errores ES
 │   │   ├── snippets.ts             # Comandos rápidos editables
@@ -166,6 +180,13 @@ Al ser una aplicación SPA estática, puedes desplegar el contenido de la carpet
 
 ## Privacidad y limitaciones conocidas
 
-- **Sin servidor propio de medios ni base de datos:** GhostDesk no almacena vídeos, mensajes, archivos ni notas en ningún servidor externo. Todo el historial y las notas se quedan en tu navegador (`localStorage`).
+- **Sin servidor propio de medios ni base de datos:** El código es público y corto: quien lo tenga puede pedir acceso, así que **acepta solo a alguien con quien estés hablando**. GhostDesk no almacena vídeos, mensajes, archivos ni notas en ningún servidor externo. Todo el historial y las notas se quedan en tu navegador (`localStorage`).
 - **Redes con NAT simétrico o firewalls estrictos:** si dos equipos no logran establecer conexión P2P directa mediante STUN, configura un servidor TURN propio en **Ajustes de Red**.
 - **Navegadores móviles:** la mayoría no soportan captura de pantalla (`getDisplayMedia`), aunque sí pueden abrir el modo de visualización remota o escanear el código QR.
+- **Metadatos de conexión:** el servidor de señalización de PeerJS y los STUN de Google ven la IP de cada participante, y cada participante puede ver la del otro. El contenido va cifrado entre los dos navegadores.
+
+---
+
+## Licencia
+
+[MIT](./LICENSE)

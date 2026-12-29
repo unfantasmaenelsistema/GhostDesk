@@ -5,7 +5,7 @@ export const DEFAULT_STUN_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun1.l.google.com:19302' },
 ];
 
-export const TURN_STORAGE_KEY = 'guiap2p_network_settings_v1';
+export const TURN_STORAGE_KEY = 'ghostdesk_network_settings_v1';
 
 export const EMPTY_TURN_CONFIG: CustomTurnConfig = {
   enabled: false,

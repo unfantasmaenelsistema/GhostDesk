@@ -456,7 +456,7 @@ export function ViewerView({
             </h1>
             <p className="mt-2 text-sm leading-relaxed text-slate-400">
               Introduce el código de sesión (por ejemplo{' '}
-              <span className="font-mono text-slate-200">SOP-4829</span> o solo los 4 dígitos). La otra persona deberá aprobar tu solicitud antes de iniciar la vista.
+              <span className="font-mono text-slate-200">SOP-482917</span> o solo las 6 cifras). La otra persona deberá aprobar tu solicitud antes de iniciar la vista.
             </p>
 
             <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -501,7 +501,7 @@ export function ViewerView({
                       }
                     }}
                     disabled={isBusyConnecting}
-                    placeholder="SOP-4829"
+                    placeholder="SOP-482917"
                     autoComplete="off"
                     spellCheck={false}
                     className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-4 py-3 font-mono text-lg tracking-wider text-slate-100 uppercase placeholder:text-slate-600 focus:border-emerald-500 focus:outline-none disabled:opacity-60"
