@@ -27,6 +27,9 @@ import {
 } from './utils/sessionHistory';
 import { extractInviteIdFromSearch } from './utils/sessionUtils';
 
+const BRAND_URL = 'https://www.unfantasmaenelsistema.com/';
+const REPO_URL = 'https://github.com/unfantasmaenelsistema/GhostDesk';
+
 export default function App() {
   const [turnConfig, setTurnConfig] = useState<CustomTurnConfig>(() => loadTurnConfig());
   const [isNetworkModalOpen, setIsNetworkModalOpen] = useState(false);
@@ -42,7 +45,7 @@ export default function App() {
   const session = usePeerSession(turnConfig);
   const recorder = useSessionRecorder(session.notifyRecordingState);
 
-  // Auto-open Viewer mode when visiting an invite link like ?id=SOP-4829
+  // Auto-open Viewer mode when visiting an invite link like ?id=SOP-482917
   useEffect(() => {
     if (handledInviteRef.current) return;
     handledInviteRef.current = true;
@@ -83,7 +86,7 @@ export default function App() {
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
       sessionId: summary.sessionId,
       role: session.mode === 'host' ? 'host' : 'viewer',
-      peerName: session.mode === 'host' ? session.connectedViewerName : '',
+      peerName: summary.peerName,
       endedAt: Date.now(),
       durationSec: summary.durationSec,
       messageCount: summary.messageCount,
@@ -96,7 +99,7 @@ export default function App() {
       saveSessionHistory(next);
       return next;
     });
-  }, [session.lastSessionSummary, session.mode, session.connectedViewerName]);
+  }, [session.lastSessionSummary, session.mode]);
 
   // Stop local recording automatically when leaving active video session
   const activeVideoStream =
@@ -151,16 +154,33 @@ export default function App() {
     >
       {/* Top Bar: clean single-row header */}
       <header className="flex shrink-0 items-center justify-between gap-4 border-b border-slate-800/80 bg-slate-950 px-5 py-3.5 sm:px-6">
-        <button
-          type="button"
-          onClick={() => {
-            if (recorder.isRecording) recorder.stopRecording();
-            session.goHome();
-          }}
-          className="text-lg font-semibold tracking-tight text-slate-50 transition-colors hover:text-cyan-400 whitespace-nowrap shrink-0"
-        >
-          GhostDesk
-        </button>
+        <div className="flex min-w-0 items-center gap-3">
+          <a
+            href={BRAND_URL}
+            target="_blank"
+            rel="noopener"
+            title="Un Fantasma en el Sistema (se abre en otra pestaña)"
+            className="shrink-0"
+          >
+            <img
+              src={`${import.meta.env.BASE_URL}logo.png`}
+              alt="Un Fantasma en el Sistema"
+              width={36}
+              height={36}
+              className="h-9 w-9"
+            />
+          </a>
+          <button
+            type="button"
+            onClick={() => {
+              if (recorder.isRecording) recorder.stopRecording();
+              session.goHome();
+            }}
+            className="text-lg font-semibold tracking-tight text-slate-50 transition-colors hover:text-cyan-400 whitespace-nowrap shrink-0"
+          >
+            GhostDesk
+          </button>
+        </div>
 
         <div className="flex items-center gap-2">
           <PWAInstallButton />
@@ -170,7 +190,7 @@ export default function App() {
             className="inline-flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-900 px-3.5 py-2 text-xs font-medium text-slate-200 transition-colors hover:border-cyan-500/50 hover:text-white whitespace-nowrap shrink-0"
           >
             <Settings2 className="h-4 w-4 text-cyan-400" aria-hidden="true" />
-            <span>Ajustes de Red</span>
+            <span className="sr-only sm:not-sr-only">Ajustes de Red</span>
           </button>
         </div>
       </header>
@@ -301,6 +321,29 @@ export default function App() {
           onClearError={session.clearError}
           onClearSummary={session.clearSummary}
         />
+      )}
+
+      {!isActiveFullHeight && (
+        <footer className="shrink-0 border-t border-slate-800/80 px-6 py-5 text-center text-xs text-slate-400">
+          GhostDesk es un proyecto de{' '}
+          <a
+            href={BRAND_URL}
+            target="_blank"
+            rel="noopener"
+            className="font-medium text-cyan-400 underline-offset-4 hover:underline"
+          >
+            Un Fantasma en el Sistema
+          </a>
+          {' · '}
+          <a
+            href={REPO_URL}
+            target="_blank"
+            rel="noopener"
+            className="underline-offset-4 hover:text-cyan-400 hover:underline"
+          >
+            Código en GitHub
+          </a>
+        </footer>
       )}
 
       <NetworkSettingsModal

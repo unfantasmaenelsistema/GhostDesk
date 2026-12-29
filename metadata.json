@@ -1,6 +1,0 @@
-{
-  "name": "GuíaP2P",
-  "description": "Soporte remoto guiado directo navegador a navegador con WebRTC P2P, compartición de pantalla, audio, chat y transferencia de archivos sin backend propio.",
-  "requestFramePermissions": ["microphone", "display-capture"],
-  "majorCapabilities": []
-}

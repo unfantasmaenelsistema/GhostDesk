@@ -27,7 +27,7 @@ export function HomeView({
           Soporte remoto guiado directo entre navegadores
         </h1>
         <p className="mt-4 text-sm leading-relaxed text-slate-400 sm:text-lg">
-          Comparte tu pantalla al instante con un código corto o guía a otra persona en tiempo real mediante voz, chat y envío directo de archivos P2P. Sin instalaciones ni servidores intermedios.
+          Comparte tu pantalla al instante con un código corto o guía a otra persona en tiempo real mediante voz, chat y envío directo de archivos P2P. Sin instalar nada: la pantalla, la voz y los archivos viajan cifrados de un navegador a otro.
         </p>
       </div>
 

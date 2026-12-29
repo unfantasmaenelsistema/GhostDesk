@@ -17,6 +17,7 @@ import type {
   WebRtcStatsSnapshot,
 } from '../types/session';
 import { buildIceServers } from '../utils/networkConfig';
+import { parseDataMessage } from '../utils/protocol';
 import {
   CONNECTION_TIMEOUT_MS,
   FILE_CHUNK_SIZE_BYTES,
@@ -53,14 +54,17 @@ interface IncomingFileBuffer {
   id: string;
   name: string;
   size: number;
-  mimeType: string;
   totalChunks: number;
   receivedChunks: number;
+  receivedBytes: number;
   chunks: ArrayBuffer[];
   timestamp: number;
 }
 
 const APPROVAL_TIMEOUT_MS = 60000;
+const JOIN_REQUEST_TIMEOUT_MS = 10000;
+const RECONNECT_MIN_MS = 1000;
+const RECONNECT_MAX_MS = 15000;
 
 export interface UsePeerSessionResult {
   mode: AppMode;
@@ -136,6 +140,15 @@ async function waitForDataChannelDrain(conn: DataConnection): Promise<void> {
   }
 }
 
+function reconnectPeer(peer: Peer) {
+  if (peer.destroyed || !peer.disconnected) return;
+  try {
+    peer.reconnect();
+  } catch {
+    // Se volverá a intentar en el siguiente aviso de desconexión
+  }
+}
+
 async function applyVideoQualityToCall(
   call: MediaConnection | null,
   preset: VideoQualityPreset
@@ -199,11 +212,14 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
   const soundEnabledRef = useRef<boolean>(soundEnabled);
   const qualityPresetRef = useRef<VideoQualityPreset>('balanced');
   const pendingJoinRef = useRef<PendingJoinRequest | null>(null);
-  const hostApprovedRef = useRef<boolean>(false);
+  const approvedRef = useRef<boolean>(false);
   const viewerNameRef = useRef<string>('');
   const sessionDurationRef = useRef<number>(0);
   const messagesCountRef = useRef<number>(0);
   const filesCountRef = useRef<number>(0);
+  const baseMessagesRef = useRef<number>(0);
+  const baseFilesRef = useRef<number>(0);
+  const isScreenPausedRef = useRef<boolean>(false);
 
   const peerRef = useRef<Peer | null>(null);
   const dataConnRef = useRef<DataConnection | null>(null);
@@ -236,6 +252,9 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
   useEffect(() => {
     qualityPresetRef.current = qualityPreset;
   }, [qualityPreset]);
+  useEffect(() => {
+    isScreenPausedRef.current = isScreenPaused;
+  }, [isScreenPaused]);
   useEffect(() => {
     pendingJoinRef.current = pendingJoinRequest;
   }, [pendingJoinRequest]);
@@ -341,12 +360,16 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
   }, []);
 
   const recordSummaryIfConnected = useCallback(() => {
-    if (sessionDurationRef.current > 0 || messagesCountRef.current > 0 || filesCountRef.current > 0) {
+    // El chat se conserva entre técnicos sucesivos: cada resumen cuenta solo lo suyo
+    const messageCount = messagesCountRef.current - baseMessagesRef.current;
+    const fileCount = filesCountRef.current - baseFilesRef.current;
+    if (sessionDurationRef.current > 0 || messageCount > 0 || fileCount > 0) {
       setLastSessionSummary({
         sessionId: sessionIdRef.current,
+        peerName: modeRef.current === 'host' ? viewerNameRef.current : '',
         durationSec: sessionDurationRef.current,
-        messageCount: messagesCountRef.current,
-        fileCount: filesCountRef.current,
+        messageCount,
+        fileCount,
       });
     }
   }, []);
@@ -395,6 +418,24 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         }
       });
     }
+  }, []);
+
+  // Una transferencia cortada no puede quedarse «recibiendo» para siempre
+  const failPendingFiles = useCallback(() => {
+    incomingFilesRef.current.clear();
+    setFiles((prev) =>
+      prev.some((f) => f.status === 'transferring')
+        ? prev.map((f) =>
+            f.status === 'transferring'
+              ? {
+                  ...f,
+                  status: 'error',
+                  errorMessage: 'Se cortó la conexión antes de terminar la transferencia.',
+                }
+              : f
+          )
+        : prev
+    );
   }, []);
 
   const cleanupMediaAndConnections = useCallback(
@@ -457,7 +498,7 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       remoteAudioStreamRef.current = null;
       setRemoteAudioStream(null);
 
-      hostApprovedRef.current = false;
+      approvedRef.current = false;
       setPendingJoinRequest(null);
       setConnectedViewerName('');
       setIsRemoteMicEnabled(false);
@@ -469,7 +510,7 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       setAnnotations([]);
       setRtcStats(EMPTY_STATS);
       prevByteSampleRef.current = null;
-      incomingFilesRef.current.clear();
+      failPendingFiles();
 
       if (options?.destroyPeer !== false && peerRef.current) {
         try {
@@ -480,38 +521,32 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         peerRef.current = null;
       }
     },
-    [clearConnectTimeout]
+    [clearConnectTimeout, failPendingFiles]
   );
 
   const handleIncomingData = useCallback(
     (raw: unknown, conn: DataConnection) => {
-      if (!raw || typeof raw !== 'object' || !('type' in raw)) return;
-      const msg = raw as DataMessage;
+      const isHost = modeRef.current === 'host';
+      const msg = parseDataMessage(raw, isHost ? 'viewer' : 'host');
+      if (!msg) return;
+
+      // Solo cuenta la conexión en curso y, hasta la aprobación, solo el saludo
+      if (dataConnRef.current !== conn) return;
+      if (!approvedRef.current && msg.type !== 'join-accepted' && msg.type !== 'join-rejected') {
+        return;
+      }
 
       switch (msg.type) {
-        case 'join-request': {
-          if (modeRef.current !== 'host') break;
-          const reqName = (msg.payload.viewerName || '').trim().slice(0, 48);
-          setPendingJoinRequest({
-            viewerPeerId: msg.payload.viewerPeerId || conn.peer,
-            viewerName: reqName || 'Un técnico',
-            requestedAt: Date.now(),
-          });
-          playSoundCue('join-request', soundEnabledRef.current);
-          break;
-        }
         case 'join-accepted': {
           if (modeRef.current !== 'viewer') break;
           // Extend/reset timeout while waiting for video stream after approval
-          clearConnectTimeout();
+          approvedRef.current = true;
           playSoundCue('connected', soundEnabledRef.current);
+          sendDataMessage({ type: 'request-stream' });
+          // El vídeo puede llegar antes que este aviso
+          if (statusRef.current === 'connected') break;
+          clearConnectTimeout();
           setStatusNote('Solicitud aprobada. Estableciendo vídeo...');
-          if (peerRef.current?.id) {
-            sendDataMessage({
-              type: 'request-stream',
-              payload: { viewerPeerId: peerRef.current.id },
-            });
-          }
           // If host hasn't started sharing yet, still transition cleanly to connected DataChannel
           connectTimeoutRef.current = setTimeout(() => {
             if (statusRef.current === 'awaiting-approval') {
@@ -525,18 +560,25 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           if (modeRef.current !== 'viewer') break;
           clearConnectTimeout();
           cleanupMediaAndConnections({ destroyPeer: true });
-          setError({
-            code: 'rejected',
-            title: 'Conexión rechazada',
-            message:
-              'La otra persona rechazó la solicitud de acceso a su sesión.',
-          });
+          setError(
+            msg.payload.reason === 'busy'
+              ? {
+                  code: 'rejected',
+                  title: 'Sesión ocupada',
+                  message:
+                    'Ya hay otra persona conectada o esperando en esa sesión. Prueba de nuevo en unos segundos.',
+                }
+              : {
+                  code: 'rejected',
+                  title: 'Conexión rechazada',
+                  message: 'La otra persona rechazó la solicitud de acceso a su sesión.',
+                }
+          );
           setStatus('error');
           break;
         }
         case 'chat': {
           const incoming = msg.payload;
-          if (!incoming || typeof incoming.text !== 'string' || !incoming.id) return;
           setMessages((prev) => {
             const next = appendChatMessage(prev, incoming);
             if (next.length > prev.length) {
@@ -547,7 +589,7 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           break;
         }
         case 'mic-state': {
-          setIsRemoteMicEnabled(Boolean(msg.payload.enabled));
+          setIsRemoteMicEnabled(msg.payload.enabled);
           break;
         }
         case 'laser-move': {
@@ -558,13 +600,12 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
             color: msg.payload.color,
             updatedAt: now,
             expiresAt: now + LASER_TTL_MS,
-            pulse: Boolean(msg.payload.pulse),
+            pulse: msg.payload.pulse,
           });
           break;
         }
         case 'annotation-stroke': {
           const incomingStroke = msg.payload;
-          if (!incomingStroke?.id || !Array.isArray(incomingStroke.points)) return;
           const now = Date.now();
           setAnnotations((prev) => {
             if (prev.some((s) => s.id === incomingStroke.id)) return prev;
@@ -579,29 +620,28 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           break;
         }
         case 'screen-paused': {
-          setIsRemoteScreenPaused(Boolean(msg.payload.paused));
+          setIsRemoteScreenPaused(msg.payload.paused);
           break;
         }
         case 'recording-state': {
-          setIsRemoteRecording(Boolean(msg.payload.active));
+          setIsRemoteRecording(msg.payload.active);
           break;
         }
         case 'request-stream': {
-          if (modeRef.current !== 'host' || !hostApprovedRef.current) break;
-          initiateHostMediaCalls(msg.payload.viewerPeerId || conn.peer);
+          if (modeRef.current !== 'host') break;
+          initiateHostMediaCalls(conn.peer);
           break;
         }
         case 'file-start': {
           const { id, name, size, mimeType, totalChunks, timestamp } = msg.payload;
-          const check = validateFileSize(size);
-          if (!check.valid) return;
+          if (incomingFilesRef.current.has(id)) return;
           incomingFilesRef.current.set(id, {
             id,
             name,
             size,
-            mimeType: mimeType || 'application/octet-stream',
             totalChunks,
             receivedChunks: 0,
+            receivedBytes: 0,
             chunks: new Array<ArrayBuffer>(totalChunks),
             timestamp,
           });
@@ -627,20 +667,10 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           const { id, index, chunk } = msg.payload;
           const buffer = incomingFilesRef.current.get(id);
           if (!buffer) return;
-          const rawChunk: unknown = chunk;
-          let arrayBuffer: ArrayBuffer | null = null;
-          if (rawChunk instanceof ArrayBuffer) {
-            arrayBuffer = rawChunk;
-          } else if (ArrayBuffer.isView(rawChunk)) {
-            const view = new Uint8Array(rawChunk.buffer, rawChunk.byteOffset, rawChunk.byteLength);
-            arrayBuffer = view.slice().buffer;
-          }
-          if (!arrayBuffer) return;
-
-          if (!buffer.chunks[index]) {
-            buffer.chunks[index] = arrayBuffer;
-            buffer.receivedChunks += 1;
-          }
+          if (index >= buffer.totalChunks || buffer.chunks[index]) return;
+          buffer.chunks[index] = chunk;
+          buffer.receivedChunks += 1;
+          buffer.receivedBytes += chunk.byteLength;
           const progress = calculateTransferProgress(buffer.receivedChunks, buffer.totalChunks);
           setFiles((prev) =>
             prev.map((item) => (item.id === id ? { ...item, progress } : item))
@@ -651,11 +681,28 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           const { id } = msg.payload;
           const buffer = incomingFilesRef.current.get(id);
           if (!buffer) return;
-          const orderedChunks = buffer.chunks.filter(Boolean);
-          const blob = new Blob(orderedChunks, { type: buffer.mimeType });
+          incomingFilesRef.current.delete(id);
+          if (
+            buffer.receivedChunks !== buffer.totalChunks ||
+            buffer.receivedBytes !== buffer.size
+          ) {
+            setFiles((prev) =>
+              prev.map((item) =>
+                item.id === id
+                  ? {
+                      ...item,
+                      status: 'error',
+                      errorMessage: 'El archivo llegó incompleto. Pide que te lo envíen otra vez.',
+                    }
+                  : item
+              )
+            );
+            break;
+          }
+          // Tipo neutro: un HTML recibido no debe poder abrirse con el origen de la app
+          const blob = new Blob(buffer.chunks, { type: 'application/octet-stream' });
           const blobUrl = URL.createObjectURL(blob);
           blobUrlsRef.current.push(blobUrl);
-          incomingFilesRef.current.delete(id);
           setFiles((prev) =>
             prev.map((item) =>
               item.id === id
@@ -698,21 +745,27 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
 
   const wireDataConnection = useCallback(
     (conn: DataConnection, role: 'host' | 'viewer') => {
-      if (dataConnRef.current && dataConnRef.current !== conn) {
-        try {
-          dataConnRef.current.close();
-        } catch {
-          // Ignore
-        }
-      }
-      dataConnRef.current = conn;
-
-      conn.on('open', () => {
+      const claimSlot = () => {
+        dataConnRef.current = conn;
+        approvedRef.current = false;
         setIsDataChannelOpen(true);
         setConnectedPeerId(conn.peer);
-        setError(null);
+      };
 
+      if (role === 'viewer') {
+        dataConnRef.current = conn;
+      } else {
+        // Quien conecta y no se identifica no ocupa la sesión ni se queda colgado
+        window.setTimeout(() => {
+          if (dataConnRef.current !== conn) conn.close();
+        }, JOIN_REQUEST_TIMEOUT_MS);
+      }
+
+      conn.on('open', () => {
         if (role === 'viewer') {
+          if (dataConnRef.current !== conn) return;
+          claimSlot();
+          setError(null);
           // Reset connection timeout to allow time for host explicit approval
           clearConnectTimeout();
           setStatus('awaiting-approval');
@@ -733,7 +786,6 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           sendDataMessage({
             type: 'join-request',
             payload: {
-              viewerPeerId: peerRef.current?.id || '',
               viewerName: viewerNameRef.current,
             },
           });
@@ -741,6 +793,25 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       });
 
       conn.on('data', (data) => {
+        if (role === 'host') {
+          const msg = parseDataMessage(data, 'viewer');
+          if (msg?.type === 'join-request') {
+            if (dataConnRef.current === conn) return;
+            // Una sesión en curso, o una solicitud pendiente, nunca se desplaza
+            if (dataConnRef.current?.open) {
+              conn.send({ type: 'join-rejected', payload: { reason: 'busy' } });
+              window.setTimeout(() => conn.close(), 500);
+              return;
+            }
+            claimSlot();
+            setPendingJoinRequest({
+              viewerName: msg.payload.viewerName || 'Un técnico',
+              requestedAt: Date.now(),
+            });
+            playSoundCue('join-request', soundEnabledRef.current);
+            return;
+          }
+        }
         handleIncomingData(data, conn);
       });
 
@@ -749,9 +820,23 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
           dataConnRef.current = null;
           setIsDataChannelOpen(false);
           setIsRemoteMicEnabled(false);
+          setIsRemoteRecording(false);
+          setLaserPointer(null);
+          setAnnotations([]);
           setConnectedPeerId('');
           setPendingJoinRequest(null);
+          failPendingFiles();
           if (modeRef.current === 'host') {
+            if (audioInCallRef.current) {
+              try {
+                audioInCallRef.current.close();
+              } catch {
+                // Ignore
+              }
+              audioInCallRef.current = null;
+              remoteAudioStreamRef.current = null;
+              setRemoteAudioStream(null);
+            }
             if (screenCallRef.current) {
               try {
                 screenCallRef.current.close();
@@ -768,8 +853,8 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
               }
               audioOutCallRef.current = null;
             }
-            const wasConnected = hostApprovedRef.current;
-            hostApprovedRef.current = false;
+            const wasConnected = approvedRef.current;
+            approvedRef.current = false;
             setConnectedViewerName('');
             if (wasConnected) {
               recordSummaryIfConnected();
@@ -792,7 +877,7 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       });
 
       conn.on('error', () => {
-        if (modeRef.current === 'viewer') {
+        if (modeRef.current === 'viewer' && dataConnRef.current === conn) {
           clearConnectTimeout();
           setError(mapPeerErrorToSpanish('network'));
           setStatus('error');
@@ -802,6 +887,7 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
     [
       clearConnectTimeout,
       cleanupMediaAndConnections,
+      failPendingFiles,
       handleIncomingData,
       recordSummaryIfConnected,
       sendDataMessage,
@@ -830,10 +916,15 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         config: { iceServers },
       });
       peerRef.current = peer;
+      let reconnectDelay = RECONNECT_MIN_MS;
 
       peer.on('open', () => {
         if (peerRef.current !== peer) return;
         hostRetryCountRef.current = 0;
+        reconnectDelay = RECONNECT_MIN_MS;
+        // Al recuperar la señalización, una sesión en curso sigue como estaba
+        if (approvedRef.current && dataConnRef.current?.open) return;
+        setError((prev) => (prev?.code === 'network' ? null : prev));
         setStatus(screenStreamRef.current ? 'waiting' : 'idle');
       });
 
@@ -844,6 +935,10 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
 
       peer.on('call', (call) => {
         if (peerRef.current !== peer) return;
+        if (!approvedRef.current || call.peer !== dataConnRef.current?.peer) {
+          call.close();
+          return;
+        }
         audioInCallRef.current = call;
         call.answer();
         call.on('stream', (stream) => {
@@ -862,6 +957,10 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       peer.on('error', (err) => {
         if (peerRef.current !== peer) return;
         const type = err?.type || 'network';
+        // Con la sesión establecida el servidor de señalización ya no hace falta
+        if (approvedRef.current && dataConnRef.current?.open) return;
+        // El técnico se fue mientras se le llamaba: se puede seguir esperando
+        if (type === 'peer-unavailable') return;
         if (type === 'unavailable-id' && hostRetryCountRef.current < 3) {
           hostRetryCountRef.current += 1;
           initHostPeer(generateSessionId());
@@ -873,13 +972,10 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
 
       peer.on('disconnected', () => {
         if (peerRef.current !== peer) return;
-        if (!peer.destroyed) {
-          try {
-            peer.reconnect();
-          } catch {
-            // Ignore reconnect failure
-          }
-        }
+        window.setTimeout(() => {
+          if (peerRef.current === peer) reconnectPeer(peer);
+        }, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
       });
     },
     [cleanupMediaAndConnections, wireDataConnection]
@@ -898,6 +994,8 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
     setLastSessionSummary(null);
     revokeAllBlobUrls();
     hostRetryCountRef.current = 0;
+    baseMessagesRef.current = 0;
+    baseFilesRef.current = 0;
     initHostPeer();
   }, [initHostPeer, revokeAllBlobUrls]);
 
@@ -927,7 +1025,11 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       return;
     }
 
-    hostApprovedRef.current = true;
+    approvedRef.current = true;
+    viewerNameRef.current = req.viewerName;
+    baseMessagesRef.current = messagesCountRef.current;
+    baseFilesRef.current = filesCountRef.current;
+    sessionDurationRef.current = 0;
     setConnectedViewerName(req.viewerName);
     setPendingJoinRequest(null);
     setSessionDurationSec(0);
@@ -936,10 +1038,10 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
     setStatusNote('Técnico conectado.');
     playSoundCue('connected', soundEnabledRef.current);
 
-    sendDataMessage({
-      type: 'join-accepted',
-      payload: { sessionId: sessionIdRef.current },
-    });
+    sendDataMessage({ type: 'join-accepted' });
+    if (isScreenPausedRef.current) {
+      sendDataMessage({ type: 'screen-paused', payload: { paused: true } });
+    }
 
     sendDataMessage({
       type: 'mic-state',
@@ -949,13 +1051,13 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       },
     });
 
-    initiateHostMediaCalls(req.viewerPeerId || conn.peer);
+    initiateHostMediaCalls(conn.peer);
   }, [initiateHostMediaCalls, sendDataMessage]);
 
   const rejectJoinRequest = useCallback(() => {
     const conn = dataConnRef.current;
     setPendingJoinRequest(null);
-    hostApprovedRef.current = false;
+    approvedRef.current = false;
     if (conn?.open) {
       sendDataMessage({
         type: 'join-rejected',
@@ -1060,8 +1162,15 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         return;
       }
 
+      // Salió de la sesión con el selector del navegador todavía abierto
+      if (modeRef.current !== 'host') {
+        stopStreamTracks(displayStream);
+        return;
+      }
+
       stopStreamTracks(screenStreamRef.current);
       screenStreamRef.current = displayStream;
+      setIsScreenPaused(false);
       setScreenStream(displayStream);
       setIsScreenSharing(true);
 
@@ -1085,15 +1194,19 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       if (!peerRef.current || peerRef.current.destroyed) {
         initHostPeer(sessionIdRef.current || generateSessionId());
       } else {
-        setStatus(hostApprovedRef.current && dataConnRef.current?.open ? 'connected' : 'waiting');
+        setStatus(approvedRef.current && dataConnRef.current?.open ? 'connected' : 'waiting');
       }
 
       if (includeMic && !localMicStreamRef.current) {
         try {
           const micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          if (modeRef.current !== 'host' || !screenStreamRef.current) {
+            stopStreamTracks(micStream);
+            return;
+          }
           localMicStreamRef.current = micStream;
           setIsMicEnabled(true);
-          if (hostApprovedRef.current && dataConnRef.current?.open && peerRef.current) {
+          if (approvedRef.current && dataConnRef.current?.open && peerRef.current) {
             const aCall = peerRef.current.call(dataConnRef.current.peer, micStream, {
               metadata: { kind: 'audio-host' },
             });
@@ -1108,7 +1221,7 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         }
       }
 
-      if (hostApprovedRef.current && dataConnRef.current?.open && peerRef.current) {
+      if (approvedRef.current && dataConnRef.current?.open && peerRef.current) {
         initiateHostMediaCalls(dataConnRef.current.peer);
       }
     },
@@ -1131,13 +1244,15 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         setError({
           code: 'invalid-id',
           title: 'ID de sesión inválido',
-          message: 'Introduce un código válido con formato SOP-1234 (o solo los 4 dígitos).',
+          message: 'Introduce un código válido con formato SOP-123456 (o solo las 6 cifras).',
         });
         return;
       }
 
       cleanupMediaAndConnections({ destroyPeer: true });
       viewerNameRef.current = viewerName.trim();
+      baseMessagesRef.current = 0;
+      baseFilesRef.current = 0;
       setSessionId(normalized);
       setMessages([]);
       setFiles([]);
@@ -1151,6 +1266,8 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         config: { iceServers },
       });
       peerRef.current = peer;
+      const targetBrokerId = toPeerBrokerId(normalized);
+      let reconnectDelay = RECONNECT_MIN_MS;
 
       connectTimeoutRef.current = setTimeout(() => {
         if (peerRef.current === peer) {
@@ -1166,7 +1283,9 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
 
       peer.on('open', () => {
         if (peerRef.current !== peer) return;
-        const targetBrokerId = toPeerBrokerId(normalized);
+        reconnectDelay = RECONNECT_MIN_MS;
+        // Tras una reconexión de la señalización no hay que volver a llamar
+        if (dataConnRef.current) return;
         const conn = peer.connect(targetBrokerId, {
           reliable: true,
           metadata: { role: 'viewer' },
@@ -1176,6 +1295,10 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
 
       peer.on('call', (call) => {
         if (peerRef.current !== peer) return;
+        if (call.peer !== targetBrokerId) {
+          call.close();
+          return;
+        }
         const meta = (call.metadata || {}) as { kind?: string };
 
         if (meta.kind === 'audio-host') {
@@ -1219,11 +1342,21 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
 
       peer.on('error', (err) => {
         if (peerRef.current !== peer) return;
+        // Con el canal directo abierto, un fallo de la señalización no corta la sesión
+        if (dataConnRef.current?.open) return;
         clearConnectTimeout();
         const type = err?.type || 'network';
         setError(mapPeerErrorToSpanish(type, normalized));
         setStatus('error');
         cleanupMediaAndConnections({ destroyPeer: true });
+      });
+
+      peer.on('disconnected', () => {
+        if (peerRef.current !== peer) return;
+        window.setTimeout(() => {
+          if (peerRef.current === peer) reconnectPeer(peer);
+        }, reconnectDelay);
+        reconnectDelay = Math.min(reconnectDelay * 2, RECONNECT_MAX_MS);
       });
     },
     [
@@ -1269,6 +1402,11 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
       micStream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (err) {
       setError(mapMediaErrorToSpanish(err, 'mic'));
+      return;
+    }
+
+    if (modeRef.current === 'home') {
+      stopStreamTracks(micStream);
       return;
     }
 
@@ -1383,13 +1521,15 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
         });
 
         for (let i = 0; i < totalChunks; i += 1) {
-          if (!dataConnRef.current?.open) {
+          // Nunca seguir enviando a otra persona que se haya conectado después
+          if (!conn.open || dataConnRef.current !== conn) {
             throw new Error('connection-lost');
           }
           const start = i * FILE_CHUNK_SIZE_BYTES;
           const end = Math.min(buffer.byteLength, start + FILE_CHUNK_SIZE_BYTES);
           const chunk = buffer.slice(start, end);
-          await waitForDataChannelDrain(dataConnRef.current);
+          await waitForDataChannelDrain(conn);
+          if (dataConnRef.current !== conn) throw new Error('connection-lost');
           sendDataMessage({
             type: 'file-chunk',
             payload: { id, index: i, chunk },
@@ -1464,14 +1604,13 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
   const toggleScreenPause = useCallback(() => {
     const stream = screenStreamRef.current;
     if (!stream) return;
-    setIsScreenPaused((prev) => {
-      const nextPaused = !prev;
-      stream.getVideoTracks().forEach((track) => {
-        track.enabled = !nextPaused;
-      });
-      sendDataMessage({ type: 'screen-paused', payload: { paused: nextPaused } });
-      return nextPaused;
+    const nextPaused = !isScreenPausedRef.current;
+    isScreenPausedRef.current = nextPaused;
+    stream.getVideoTracks().forEach((track) => {
+      track.enabled = !nextPaused;
     });
+    setIsScreenPaused(nextPaused);
+    sendDataMessage({ type: 'screen-paused', payload: { paused: nextPaused } });
   }, [sendDataMessage]);
 
   const switchScreenSource = useCallback(async () => {
@@ -1498,10 +1637,13 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
     }
 
     const nextVideoTrack = nextStream.getVideoTracks()[0];
-    if (!nextVideoTrack) {
+    // Si la sesión terminó con el selector abierto, no se empieza a capturar de nuevo
+    if (!nextVideoTrack || !screenStreamRef.current) {
       stopStreamTracks(nextStream);
       return;
     }
+    // La pausa de privacidad se mantiene hasta que la persona la quite
+    nextVideoTrack.enabled = !isScreenPausedRef.current;
 
     nextVideoTrack.onended = () => {
       if (dataConnRef.current?.open) {
@@ -1531,8 +1673,6 @@ export function usePeerSession(turnConfig: CustomTurnConfig): UsePeerSessionResu
     stopStreamTracks(screenStreamRef.current);
     screenStreamRef.current = nextStream;
     setScreenStream(nextStream);
-    setIsScreenPaused(false);
-    sendDataMessage({ type: 'screen-paused', payload: { paused: false } });
     await applyVideoQualityToCall(screenCallRef.current, qualityPresetRef.current);
   }, [cleanupMediaAndConnections, recordSummaryIfConnected, sendDataMessage]);
 

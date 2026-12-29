@@ -19,24 +19,24 @@ import {
 } from './sessionUtils';
 
 test('generateSessionId produces SOP-XXXX format within bounds', () => {
-  assert.equal(generateSessionId(() => 0), 'SOP-1000');
-  assert.equal(generateSessionId(() => 0.5), 'SOP-5500');
-  assert.equal(generateSessionId(() => 0.99999), 'SOP-9999');
+  assert.equal(generateSessionId(() => 0), 'SOP-100000');
+  assert.equal(generateSessionId(() => 0.5), 'SOP-550000');
+  assert.equal(generateSessionId(() => 0.9999999), 'SOP-999999');
 });
 
 test('normalizeSessionId and isValidSessionId handle common user input variations', () => {
-  assert.equal(normalizeSessionId('4829'), 'SOP-4829');
-  assert.equal(normalizeSessionId('sop4829'), 'SOP-4829');
-  assert.equal(normalizeSessionId('  sop - 4829 '), 'SOP-4829');
-  assert.equal(isValidSessionId('4829'), true);
-  assert.equal(isValidSessionId('SOP-4829'), true);
+  assert.equal(normalizeSessionId('482917'), 'SOP-482917');
+  assert.equal(normalizeSessionId('sop482917'), 'SOP-482917');
+  assert.equal(normalizeSessionId('  sop - 482917 '), 'SOP-482917');
+  assert.equal(isValidSessionId('482917'), true);
+  assert.equal(isValidSessionId('SOP-482917'), true);
   assert.equal(isValidSessionId('123'), false);
   assert.equal(isValidSessionId(''), false);
 });
 
 test('toPeerBrokerId namespaces IDs consistently', () => {
-  assert.equal(toPeerBrokerId('SOP-4829'), 'guiap2p-v1-sop-4829');
-  assert.equal(toPeerBrokerId('4829'), 'guiap2p-v1-sop-4829');
+  assert.equal(toPeerBrokerId('SOP-482917'), 'ghostdesk-v2-sop-482917');
+  assert.equal(toPeerBrokerId('482917'), 'ghostdesk-v2-sop-482917');
 });
 
 test('formatFileSize formats bytes, KB, and MB cleanly', () => {
@@ -81,16 +81,16 @@ test('Spanish error mappers return localized messages for key failures', () => {
   const unsupported = mapMediaErrorToSpanish({ name: 'NotSupportedError' }, 'screen');
   assert.equal(unsupported.code, 'screen-unsupported');
 
-  const missingPeer = mapPeerErrorToSpanish('peer-unavailable', 'SOP-4829');
+  const missingPeer = mapPeerErrorToSpanish('peer-unavailable', 'SOP-482917');
   assert.equal(missingPeer.code, 'peer-unavailable');
-  assert.match(missingPeer.message, /SOP-4829/);
+  assert.match(missingPeer.message, /SOP-482917/);
 });
 
 test('buildInviteUrl and extractInviteIdFromSearch roundtrip cleanly', () => {
-  const url = buildInviteUrl('https://ghostdesk.example', '/', '4829');
-  assert.equal(url, 'https://ghostdesk.example/?id=SOP-4829');
-  assert.equal(extractInviteIdFromSearch('?id=4829'), 'SOP-4829');
-  assert.equal(extractInviteIdFromSearch('?id=sop-4829'), 'SOP-4829');
+  const url = buildInviteUrl('https://ghostdesk.example', '/', '482917');
+  assert.equal(url, 'https://ghostdesk.example/?id=SOP-482917');
+  assert.equal(extractInviteIdFromSearch('?id=482917'), 'SOP-482917');
+  assert.equal(extractInviteIdFromSearch('?id=sop-482917'), 'SOP-482917');
   assert.equal(extractInviteIdFromSearch('?id=invalid'), null);
   assert.equal(extractInviteIdFromSearch(''), null);
 });
@@ -103,7 +103,7 @@ test('formatDuration handles seconds, minutes, and hours', () => {
 
 test('formatChatTranscript includes GhostDesk header and sender labels', () => {
   const txt = formatChatTranscript(
-    'SOP-4829',
+    'SOP-482917',
     [
       { id: '1', sender: 'host', text: 'Listo', timestamp: 1700000000000 },
       { id: '2', sender: 'viewer', text: 'Revisa este comando', timestamp: 1700000060000 },
@@ -111,7 +111,7 @@ test('formatChatTranscript includes GhostDesk header and sender labels', () => {
     'viewer'
   );
   assert.match(txt, /GhostDesk/);
-  assert.match(txt, /SOP-4829/);
+  assert.match(txt, /SOP-482917/);
   assert.match(txt, /Persona guiada: Listo/);
   assert.match(txt, /Tú: Revisa este comando/);
 });

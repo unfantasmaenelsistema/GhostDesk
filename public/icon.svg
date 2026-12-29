@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="GhostDesk">
-  <rect width="512" height="512" rx="112" fill="#020617"/>
-  <rect x="44" y="44" width="424" height="424" rx="84" fill="#0f172a" stroke="#1e293b" stroke-width="8"/>
-  <rect x="116" y="136" width="280" height="184" rx="28" fill="none" stroke="#22d3ee" stroke-width="24"/>
-  <path d="M204 372h104M256 320v52" stroke="#10b981" stroke-width="24" stroke-linecap="round"/>
-  <circle cx="256" cy="228" r="24" fill="#22d3ee"/>
-</svg>

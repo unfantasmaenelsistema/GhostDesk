@@ -1,40 +1,35 @@
 import type { ChatMessage, SessionError } from '../types/session';
 
 export const SESSION_PREFIX = 'SOP';
-export const PEER_ID_NAMESPACE = 'guiap2p-v1-';
+export const SESSION_DIGITS = 6;
+export const PEER_ID_NAMESPACE = 'ghostdesk-v2-';
 export const MAX_FILE_SIZE_BYTES = 25 * 1024 * 1024; // 25 MB
 export const FILE_CHUNK_SIZE_BYTES = 64 * 1024; // 64 KB chunks safe for WebRTC SCTP
 export const CONNECTION_TIMEOUT_MS = 14000;
 
-/**
- * Generates a short, dictate-friendly session ID like "SOP-4829".
- */
-export function generateSessionId(randomFn: () => number = Math.random): string {
-  const num = Math.floor(1000 + randomFn() * 9000);
-  const clamped = Math.min(9999, Math.max(1000, num));
-  return `${SESSION_PREFIX}-${clamped}`;
+function secureRandom(): number {
+  return crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
 }
 
 /**
- * Normalizes user-entered session codes:
- * - "4829" -> "SOP-4829"
- * - "sop4829" -> "SOP-4829"
- * - "sop-4829" -> "SOP-4829"
- * - "  SOP 4829  " -> "SOP-4829"
+ * Genera un código fácil de dictar, como «SOP-482917». Son seis cifras porque el
+ * servidor de señalización es público y con cuatro se podían recorrer todas.
+ */
+export function generateSessionId(randomFn: () => number = secureRandom): string {
+  const min = 10 ** (SESSION_DIGITS - 1);
+  return `${SESSION_PREFIX}-${Math.floor(min + randomFn() * 9 * min)}`;
+}
+
+/**
+ * Normaliza lo que escribe la persona: «482917», «482 917», «sop482917»
+ * y «  SOP 482917 » acaban en «SOP-482917».
  */
 export function normalizeSessionId(input: string): string {
   const cleaned = input.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (!cleaned) return '';
 
-  const digitsOnly = /^\d{4}$/.exec(cleaned);
-  if (digitsOnly) {
-    return `${SESSION_PREFIX}-${digitsOnly[0]}`;
-  }
-
-  const prefixedDigits = /^SOP(\d{4})$/.exec(cleaned);
-  if (prefixedDigits) {
-    return `${SESSION_PREFIX}-${prefixedDigits[1]}`;
-  }
+  const code = /^(?:SOP)?(\d{6})$/.exec(cleaned);
+  if (code) return `${SESSION_PREFIX}-${code[1]}`;
 
   // Fallback for custom alphanumeric codes
   if (/^[A-Z]{2,5}\d{3,6}$/.test(cleaned)) {
@@ -47,11 +42,11 @@ export function normalizeSessionId(input: string): string {
 
 export function isValidSessionId(input: string): boolean {
   const normalized = normalizeSessionId(input);
-  return /^SOP-\d{4}$/.test(normalized);
+  return /^SOP-\d{6}$/.test(normalized);
 }
 
 /**
- * Converts a display session ID ("SOP-4829") to a namespaced PeerJS ID
+ * Converts a display session ID ("SOP-482917") to a namespaced PeerJS ID
  * to avoid collisions on the public PeerJS signaling broker.
  */
 export function toPeerBrokerId(displayId: string): string {
@@ -249,7 +244,7 @@ export function supportsScreenCapture(): boolean {
 }
 
 /**
- * Builds a direct invite link like "https://app.example/?id=SOP-4829".
+ * Builds a direct invite link like "https://app.example/?id=SOP-482917".
  */
 export function buildInviteUrl(origin: string, pathname: string, sessionId: string): string {
   const normalized = normalizeSessionId(sessionId);
@@ -259,7 +254,7 @@ export function buildInviteUrl(origin: string, pathname: string, sessionId: stri
 }
 
 /**
- * Extracts and validates a session ID from a query string like "?id=4829" or "?id=SOP-4829".
+ * Extracts and validates a session ID from a query string like "?id=482917" or "?id=SOP-482917".
  */
 export function extractInviteIdFromSearch(search: string): string | null {
   try {

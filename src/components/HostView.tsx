@@ -315,6 +315,9 @@ export function HostView({
             <p className="mt-0.5 text-xs text-cyan-100/80">
               Solo podrá ver tu pantalla y usar el chat/archivos si aceptas el acceso.
             </p>
+            <p className="mt-1.5 text-xs font-medium text-amber-200">
+              El nombre lo escribe quien se conecta. Acepta solo si estás hablando con alguien que conoces: ni tu banco ni ninguna empresa te llamará para ver tu pantalla.
+            </p>
           </div>
         </div>
         <div className="flex items-center gap-2 shrink-0">
